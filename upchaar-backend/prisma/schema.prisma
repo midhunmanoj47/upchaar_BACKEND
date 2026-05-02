@@ -1,0 +1,249 @@
+// Prisma schema for UPCHAAR Phase 1
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+model Hospital {
+  id            String    @id @default(uuid())
+  name          String
+  address       String?
+  city          String?
+  state         String?
+  pincode       String?
+  phone         String?
+  latitude      Decimal   @db.Decimal(10, 8)
+  longitude     Decimal   @db.Decimal(11, 8)
+  imageUrl      String?
+  rating        Decimal   @default(0.0) @db.Decimal(2, 1)
+  bedsTotal     Int       @default(0)
+  bedsAvailable Int       @default(0)
+  bedsUpdatedAt DateTime?
+  facilities    String[]
+  isActive      Boolean   @default(true)
+  createdAt     DateTime  @default(now())
+
+  departments Department[]
+  doctors     Doctor[]
+  visits      Visit[]
+  bloodBank   BloodBank[]
+  waitHistory HospitalWaitHistory[]
+}
+
+model HospitalWaitHistory {
+  id          String   @id @default(uuid())
+  hospital    Hospital @relation(fields: [hospitalId], references: [id])
+  hospitalId  String
+  dayOfWeek   Int // 0=Sun ... 6=Sat
+  avgWaitMins Int
+  sampleCount Int      @default(0)
+  updatedAt   DateTime @default(now())
+
+  @@unique([hospitalId, dayOfWeek])
+}
+
+model Department {
+  id               String  @id @default(uuid())
+  hospital         Hospital @relation(fields: [hospitalId], references: [id])
+  hospitalId       String
+  name             String
+  nameHindi        String?
+  iconKey          String?
+  block            String?
+  floor            String?
+  roomNo           String?
+  shortDescription String?
+  navigationNote   String?
+  isActive         Boolean @default(true)
+
+  doctors      Doctor[]
+  journeySteps JourneyStep[]
+  schedules    DoctorSchedule[]
+  queueEvents  QueueEvent[]
+  referrals    Referral[]
+}
+
+model Patient {
+  id           String   @id @default(uuid())
+  upchaarId    String   @unique
+  name         String
+  age          Int?
+  gender       String?
+  phone        String   @unique
+  languagePref String   @default("hi")
+  fcmToken     String?
+  createdAt    DateTime @default(now())
+
+  visits        Visit[]
+  ehrDocuments  EhrDocument[]
+  notifications Notification[]
+  otpSessions   OtpSession[]
+}
+
+model OtpSession {
+  id        String   @id @default(uuid())
+  phone     String
+  otpCode   String   @default("1234")
+  expiresAt DateTime
+  used      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  patient Patient? @relation(fields: [phone], references: [phone])
+}
+
+model Staff {
+  id         String   @id @default(uuid())
+  name       String
+  role       String // "doctor" | "admin"
+  phone      String   @unique
+  password   String // bcrypt hashed
+  hospitalId String
+  doctorId   String? // links to Doctor if role=doctor
+  createdAt  DateTime @default(now())
+}
+
+model Doctor {
+  id             String     @id @default(uuid())
+  hospital       Hospital   @relation(fields: [hospitalId], references: [id])
+  hospitalId     String
+  department     Department @relation(fields: [departmentId], references: [id])
+  departmentId   String
+  name           String
+  specialization String?
+  phone          String?
+  isAvailable    Boolean    @default(false)
+  createdAt      DateTime   @default(now())
+
+  schedules     DoctorSchedule[]
+  journeySteps  JourneyStep[]
+  prescriptions Prescription[]
+}
+
+model DoctorSchedule {
+  id           String     @id @default(uuid())
+  doctor       Doctor     @relation(fields: [doctorId], references: [id])
+  doctorId     String
+  department   Department @relation(fields: [departmentId], references: [id])
+  departmentId String
+  dayOfWeek    Int
+  startTime    String // "09:00"
+  endTime      String // "13:00"
+  maxTokens    Int        @default(50)
+}
+
+model Visit {
+  id         String   @id @default(uuid())
+  patient    Patient  @relation(fields: [patientId], references: [id])
+  patientId  String
+  hospital   Hospital @relation(fields: [hospitalId], references: [id])
+  hospitalId String
+  visitDate  DateTime @default(now()) @db.Date
+  status     String   @default("in_progress") // in_progress | completed
+  createdAt  DateTime @default(now())
+
+  journeySteps  JourneyStep[]
+  prescriptions Prescription[]
+  ehrDocuments  EhrDocument[]
+}
+
+model JourneyStep {
+  id           String     @id @default(uuid())
+  visit        Visit      @relation(fields: [visitId], references: [id])
+  visitId      String
+  department   Department @relation(fields: [departmentId], references: [id])
+  departmentId String
+  doctor       Doctor?    @relation(fields: [doctorId], references: [id])
+  doctorId     String?
+  tokenNo      Int?
+  status       String     @default("pending")
+  // pending → in_queue → in_progress → done → skipped
+  stepOrder    Int
+  queueJoinedAt DateTime?
+  startedAt     DateTime?
+  completedAt   DateTime?
+  notes         String?
+
+  queueEvents   QueueEvent[]
+  prescriptions Prescription[]
+}
+
+model QueueEvent {
+  id            String      @id @default(uuid())
+  department    Department  @relation(fields: [departmentId], references: [id])
+  departmentId  String
+  journeyStep   JourneyStep @relation(fields: [journeyStepId], references: [id])
+  journeyStepId String
+  tokenNo       Int
+  eventType     String // called | done | skipped | paused
+  durationSecs  Int?
+  createdAt     DateTime    @default(now())
+}
+
+model Prescription {
+  id             String      @id @default(uuid())
+  visit          Visit       @relation(fields: [visitId], references: [id])
+  visitId        String
+  journeyStep    JourneyStep @relation(fields: [journeyStepId], references: [id])
+  journeyStepId  String
+  doctor         Doctor      @relation(fields: [doctorId], references: [id])
+  doctorId       String
+  pharmacyNeeded Boolean     @default(false)
+  doctorNotes    String?
+  issuedAt       DateTime    @default(now())
+
+  labOrders LabOrder[]
+  referrals Referral[]
+}
+
+model LabOrder {
+  id             String       @id @default(uuid())
+  prescription   Prescription @relation(fields: [prescriptionId], references: [id])
+  prescriptionId String
+  testName       String
+  status         String       @default("ordered")
+}
+
+model Referral {
+  id             String       @id @default(uuid())
+  prescription   Prescription @relation(fields: [prescriptionId], references: [id])
+  prescriptionId String
+  toDepartment   Department   @relation(fields: [toDepartmentId], references: [id])
+  toDepartmentId String
+  note           String?
+}
+
+model BloodBank {
+  id             String   @id @default(uuid())
+  hospital       Hospital @relation(fields: [hospitalId], references: [id])
+  hospitalId     String
+  bloodType      String // A+ | A- | B+ | B- | AB+ | AB- | O+ | O-
+  unitsAvailable Int      @default(0)
+  updatedAt      DateTime @default(now())
+}
+
+model EhrDocument {
+  id         String   @id @default(uuid())
+  patient    Patient  @relation(fields: [patientId], references: [id])
+  patientId  String
+  visit      Visit?   @relation(fields: [visitId], references: [id])
+  visitId    String?
+  docType    String
+  filename   String
+  storageUrl String
+  uploadedAt DateTime @default(now())
+}
+
+model Notification {
+  id        String   @id @default(uuid())
+  patient   Patient  @relation(fields: [patientId], references: [id])
+  patientId String
+  type      String
+  title     String
+  body      String
+  isRead    Boolean  @default(false)
+  sentAt    DateTime @default(now())
+}
